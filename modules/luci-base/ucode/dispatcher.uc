@@ -523,10 +523,17 @@ function session_setup(user, pass, path) {
 
 function session_setup_primary(user, plugin, plugin_data, path) {
 	let timeout = uci.get('luci', 'sauth', 'sessiontime');
-	let login = ubus.call("session", "setup", {
+	let login = ubus.call("session", "create", {
 		username: user,
 		timeout:  timeout ? +timeout : null
 	});
+
+	// An rpcd without username support in session.create ignores it and
+	// returns a bare session with no ACLs; don't treat that as a login.
+	if (type(login?.ubus_rpc_session) == 'string' && login.data?.username !== user) {
+		ubus.call("session", "destroy", { ubus_rpc_session: login.ubus_rpc_session });
+		login = null;
+	}
 
 	openlog('dispatcher.uc');
 	if (type(login?.ubus_rpc_session) == 'string') {
@@ -546,7 +553,7 @@ function session_setup_primary(user, plugin, plugin_data, path) {
 		return session_retrieve(login.ubus_rpc_session);
 	}
 
-	syslog(LOG_WARNING|LOG_AUTHPRIV, "luci: rejected passwordless login on /%s for %s from %s via auth plugin '%s': no rpcd login entry or session.setup unavailable",
+	syslog(LOG_WARNING|LOG_AUTHPRIV, "luci: rejected passwordless login on /%s for %s from %s via auth plugin '%s': no rpcd login entry, or rpcd too old",
 		join('/', map(path, p => urlencode(p))), urlencode(user), http.getenv("REMOTE_ADDR") || "?", plugin.name);
 
 	closelog();
